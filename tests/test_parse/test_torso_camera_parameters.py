@@ -18,6 +18,7 @@ if not hasattr(sys.modules.get('parse'), '__path__'):
 sys.path.insert(0, src_path)
 sys.path.insert(0, parse_path)
 
+import utils  # noqa: E402
 from parsers import character_module  # noqa: E402
 
 CURVES = "/Game/Sparrow/Mechanics/SpringArmCurves"
@@ -57,7 +58,7 @@ KERNEL = {
 
 class TestTorsoCameraParameters(unittest.TestCase):
     def parse(self, data):
-        with mock.patch.object(character_module, "asset_path_to_data", side_effect=lambda path: CURVE_ASSETS[path]):
+        with mock.patch.object(utils, "asset_path_to_data", side_effect=lambda path: CURVE_ASSETS[path]):
             return character_module.p_camera_parameters(data)
 
     def test_side_rig_offsets_and_arm(self):

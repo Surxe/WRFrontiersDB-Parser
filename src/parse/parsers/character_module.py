@@ -7,7 +7,7 @@ from parsers.object import ParseObject
 from parsers.ability import Ability, p_movement_component, p_collision_component, p_actor_class, p_this_distance_setting
 from parsers.movement_type import MovementType
 from parsers.armor_zone import ArmorZone
-from utils import ParseTarget, asset_to_data, asset_path_to_data, path_to_id, parse_colon_colon, parse_curve, merge_dicts, process_key_to_parser_function, asset_to_asset_path
+from utils import ParseTarget, asset_to_data, parse_colon_colon, parse_curve, parse_curve_asset, merge_dicts, process_key_to_parser_function, asset_to_asset_path
 from loguru import logger
 
 class CharacterModule(ParseObject):
@@ -561,12 +561,7 @@ def p_runtime_float_curve(data):
     publish a wrong camera."""
     external = data.get("ExternalCurve")
     if external:
-        curve_path = external["ObjectPath"]
-        curve_asset = asset_path_to_data(curve_path)
-        float_curve = curve_asset.get("Properties", {}).get("FloatCurve")
-        if float_curve is None:
-            raise ValueError(f"Curve asset {curve_path} has no FloatCurve")
-        return {"curve_ref": path_to_id(curve_path), "EditorCurveData": float_curve}
+        return parse_curve_asset(external)
     if "EditorCurveData" in data:
         return {"EditorCurveData": data["EditorCurveData"]}
     raise ValueError(f"Runtime float curve with neither ExternalCurve nor EditorCurveData: {data}")
