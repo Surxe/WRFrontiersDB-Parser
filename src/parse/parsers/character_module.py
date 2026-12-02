@@ -124,7 +124,7 @@ class CharacterModule(ParseObject):
             "bReceivesDecals": "value",
             "BodyInstance": None,
             "AssetUserData": None,
-            "ModuleName": "value",
+            "ModuleName": "value", # can be a leftover of another module: the Angler, Inquisitor and Mercury torsos say BP_Module_Harpy_Torso (with its hull share / armor)
         }
         key_to_parser_function.update(get_default_key_to_parser_function())
 

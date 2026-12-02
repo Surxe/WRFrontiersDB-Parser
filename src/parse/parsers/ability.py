@@ -5,7 +5,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from parse.parsers.module_tag import ModuleTag
 from parsers.object import ParseObject
-from utils import logger, ParseTarget, ParseAction, process_key_to_parser_function, asset_to_asset_path, asset_to_data, asset_path_to_data, parse_colon_colon, parse_curve, merge_dicts
+from utils import logger, ParseTarget, ParseAction, process_key_to_parser_function, asset_to_asset_path, asset_to_data, asset_path_to_data, parse_colon_colon, parse_curve, path_to_file_name, merge_dicts
 from parsers.image import parse_image_asset_path
 from parsers.localization_table import parse_localization
 
@@ -345,6 +345,16 @@ class Ability(ParseObject):
             "DamageResistance": "value", #paladin's ward
             "VisibilityConeHalfAngle": "value", #tesla feed, line of sight to the marked ally
             "bIsPassive": "value", #cerberus gatekeeper frame
+            # Death From Above (Mercury torso)
+            "PushingAction": self._p_pushing_action, #leap impulse
+            "LandingDamage": parse_curve,
+            "PushingSettings": p_pushing_settings, #knockback on landing
+            "DistToPushImpulse": parse_curve,
+            "BlockedAbilities": self._p_blocked_abilities,
+            "TimeTakeoffTrackingRestriction": "value", #exact meaning unconfirmed, likely seconds
+            "PushingCameraShake": self._p_pushing_camera_shake,
+            "Attach Point Name": None, #vfx attach sockets
+            "LandingFXes": None, #impact vfx/sfx
         }
 
         my_ability_data = self._process_key_to_parser_function(
@@ -388,6 +398,49 @@ class Ability(ParseObject):
             )
 
         return merge_dicts(template_data, my_data)
+
+    def _p_pushing_action(self, data: dict):
+        # The Template's own data is merged in with the ability's template
+        props = asset_to_data(data).get("Properties")
+        if not props:
+            return
+
+        key_to_parser_function = {
+            "PushingSettings": p_pushing_settings,
+            "ExplosionSettings": None, #impact vfx
+            "FxRadius": None, #vfx
+        }
+        return self._process_key_to_parser_function(
+            key_to_parser_function, props, log_descriptor="PushingAction", set_attrs=False, default_configuration={
+                'target': ParseTarget.MATCH_KEY
+            }
+        )
+
+    def _p_blocked_abilities(self, data: list):
+        """
+        The ability classes that cannot be used during this ability, as class id + name.
+        Deliberately not Ability refs: they are generic classes (every chassis publishes its own
+        instance of the dash / jump jet), so a ref would publish a near-duplicate Ability.
+        """
+        blocked = []
+        for ability_class in data:
+            default_object = asset_to_data(asset_to_data(ability_class)["ClassDefaultObject"])
+            blocked.append({
+                "class_id": path_to_file_name(asset_to_asset_path(ability_class)),
+                "name": parse_localization(default_object["Properties"]["Name"]),
+            })
+        return blocked
+
+    def _p_pushing_camera_shake(self, data: dict):
+        key_to_parser_function = {
+            "CameraShake1P": p_camera_shake,
+            "CameraShake3P": p_camera_shake,
+        }
+        return self._process_key_to_parser_function(
+            key_to_parser_function, data, log_descriptor="PushingCameraShake", set_attrs=False, default_configuration={
+                'target': ParseTarget.MATCH_KEY
+            }
+        )
 
     def _p_vertical_accel_curve(self, data: dict):
         data = asset_to_data(data)["Properties"]
@@ -525,6 +578,8 @@ class Ability(ParseObject):
             "TargetingEndedSoundEvent": None,
             "bUnmarkTargetsOnExit": "value",
             "bMarkTargets": "value",
+            "bLimitTargetingAngle": "value", #mercury death from above
+            "MaxTargetingAngle": "value",
         }
 
         parsed_targeting_data = self._process_key_to_parser_function(
@@ -940,6 +995,62 @@ def p_pushing_settings(data: dict):
         return
     else:
         return data["Properties"]
+
+def p_camera_shake(data: dict):
+    """Camera shake class -> its default object's settings and shake patterns."""
+    if data is None:
+        return
+    default_object = asset_to_data(asset_to_data(data)["ClassDefaultObject"])
+
+    key_to_parser_function = {
+        "PriorityChangeOverTime": parse_curve,
+        "bSingleInstance": "value",
+        "RootShakePattern": p_camera_shake_pattern,
+    }
+    return process_key_to_parser_function(
+        key_to_parser_function, default_object.get("Properties", {}), log_descriptor="CameraShake", set_attrs=False, default_configuration={
+            'target': ParseTarget.MATCH_KEY
+        }
+    )
+
+def p_camera_shake_pattern(data: dict):
+    props = asset_to_data(data).get("Properties")
+    if not props:
+        return
+
+    key_to_parser_function = {
+        "ChildPatterns": lambda patterns: [p_camera_shake_pattern(pattern) for pattern in patterns],
+        "LocationAmplitudeMultiplier": "value",
+        "LocationFrequencyMultiplier": "value",
+        "RotationAmplitudeMultiplier": "value",
+        "RotationFrequencyMultiplier": "value",
+        "X": p_camera_shake_axis,
+        "Y": p_camera_shake_axis,
+        "Z": p_camera_shake_axis,
+        "Pitch": p_camera_shake_axis,
+        "Yaw": p_camera_shake_axis,
+        "Roll": p_camera_shake_axis,
+        "Duration": "value",
+        "BlendInTime": "value",
+        "BlendOutTime": "value",
+    }
+    return process_key_to_parser_function(
+        key_to_parser_function, props, log_descriptor="CameraShakePattern", set_attrs=False, default_configuration={
+            'target': ParseTarget.MATCH_KEY
+        }
+    )
+
+def p_camera_shake_axis(data: dict):
+    key_to_parser_function = {
+        "Amplitude": "value",
+        "Frequency": "value",
+        "InitialOffsetType": parse_colon_colon,
+    }
+    return process_key_to_parser_function(
+        key_to_parser_function, data, log_descriptor="CameraShakeAxis", set_attrs=False, default_configuration={
+            'target': ParseTarget.MATCH_KEY
+        }
+    )
 
 def p_transf_sphere_component(data: dict):
     data = asset_to_data(data)
