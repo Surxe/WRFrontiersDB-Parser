@@ -18,7 +18,7 @@ and so is the class default object, should a Blueprint ever subclass BP_Characte
 
 from parsers.object import ParseObject
 from parsers.armor_zone import ArmorZone
-from utils import ParseTarget, ParseAction, asset_to_data, merge_dicts, parse_colon_colon, parse_curve
+from utils import ParseTarget, ParseAction, asset_to_data, merge_dicts, parse_colon_colon, parse_curve, parse_curve_asset
 
 
 def _merged_component(component_ref: dict, parse_own) -> dict:
@@ -81,20 +81,20 @@ class Character(ParseObject):
             "OutgoingPeriodicDamageChannel": None, #same
             "PeriodicDamageBuffDurationChannel": None, #same
             "DashCostChannel": None, #same
-            "CurveX": None, #camera spring arm
-            "CurveY": None, #camera spring arm
-            "CurveZ": None, #camera spring arm
-            "CurveXD": None, #camera spring arm
-            "CurveYD": None, #camera spring arm
-            "CurveZD": None, #camera spring arm
-            "DampingXCurve": None, #camera spring arm
-            "DampingYCurve": None, #camera spring arm
-            "DampingZCurve": None, #camera spring arm
-            "RestitutionXCurve": None, #camera spring arm
-            "RestitutionYCurve": None, #camera spring arm
-            "RestitutionZCurve": None, #camera spring arm
+            "CurveX": None, #dupe of the Restitution/Damping curves
+            "CurveY": None, #dupe of the Restitution/Damping curves
+            "CurveZ": None, #dupe of the Restitution/Damping curves
+            "CurveXD": None, #dupe of the Restitution/Damping curves
+            "CurveYD": None, #dupe of the Restitution/Damping curves
+            "CurveZD": None, #dupe of the Restitution/Damping curves
+            "DampingXCurve": (parse_curve_asset, "camera_damping_x"), #3P camera spring, for the movement simulator
+            "DampingYCurve": (parse_curve_asset, "camera_damping_y"), #3P camera spring, for the movement simulator
+            "DampingZCurve": (parse_curve_asset, "camera_damping_z"), #3P camera spring, for the movement simulator
+            "RestitutionXCurve": (parse_curve_asset, "camera_restitution_x"), #3P camera spring, for the movement simulator
+            "RestitutionYCurve": (parse_curve_asset, "camera_restitution_y"), #3P camera spring, for the movement simulator
+            "RestitutionZCurve": (parse_curve_asset, "camera_restitution_z"), #3P camera spring, for the movement simulator
             "MaxAllowdArmDisplacementPerFrame": None, #camera spring arm
-            "CameraVelocityMaxDeltaTime": None, #camera
+            "CameraVelocityMaxDeltaTime": "value", #3P camera spring substep, s
             "Current": None, #camera spring arm state
             "CameraArm3P": None, #camera
             "Camera3P": None, #camera

@@ -272,6 +272,15 @@ def parse_curve(data: dict):
 
     return data
 
+def parse_curve_asset(curve_ref: dict) -> dict:
+    """A CurveFloat asset reference, inlined as {"curve_ref": <id>, "EditorCurveData": <FloatCurve>},
+    the shape of an inline curve. Raises when the asset holds no FloatCurve."""
+    curve_path = curve_ref["ObjectPath"]
+    float_curve = asset_path_to_data(curve_path).get("Properties", {}).get("FloatCurve")
+    if float_curve is None:
+        raise ValueError(f"Curve asset {curve_path} has no FloatCurve")
+    return {"curve_ref": path_to_id(curve_path), "EditorCurveData": float_curve}
+
 ###############################
 #           String            #
 ###############################
