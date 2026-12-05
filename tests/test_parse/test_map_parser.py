@@ -5,6 +5,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 os.environ['SHOULD_PARSE'] = 'false'
 os.environ.setdefault('EXPORT_DIR', '/tmp/test_export')
@@ -81,6 +82,25 @@ class TestMapParser(unittest.TestCase):
     def test_game_mode_sublevels_are_the_visible_ones(self):
         self.assertEqual(map_parser.game_mode_sublevels(self.export_dir),
                          {"BeaconRush": ["BeaconRush"], "Spearhead": ["Spearhead", "Crusher"]})
+
+
+class TestLocalizePinLabels(unittest.TestCase):
+    def test_labels_are_localized_and_keep_the_source_text(self):
+        pins = {"modes": {"FiringRange": {"pins": [
+            {"type": "spawn", "label": {"TableId": "/Game/ST_Firing_Range.ST_Firing_Range", "Key": "FR_PlayerStart_MovingRobot",
+                                        "SourceString": "Moving Robot"}},
+            {"type": "spawn"},
+        ]}}}
+        localized = {"Key": "FR_PlayerStart_MovingRobot", "TableNamespace": "Weapon_name", "en": "Moving Target"}
+        with mock.patch.object(map_parser, "parse_localization", return_value=localized) as parse:
+            self.assertTrue(map_parser.localize_pin_labels(pins))
+        parse.assert_called_once_with({"TableId": "/Game/ST_Firing_Range.ST_Firing_Range", "Key": "FR_PlayerStart_MovingRobot"})
+        first, second = pins["modes"]["FiringRange"]["pins"]
+        self.assertEqual((first["label"], first["label_source"]), (localized, "Moving Robot"))
+        self.assertEqual(second, {"type": "spawn"})
+
+    def test_no_labels(self):
+        self.assertFalse(map_parser.localize_pin_labels({"modes": {"Spearhead": {"pins": [{"type": "beacon"}]}}}))
 
 
 if __name__ == '__main__':
