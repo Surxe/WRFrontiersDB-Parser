@@ -57,6 +57,11 @@ def write_map(export_dir, exported_utc="2026-10-06T00:00:00Z"):
          "props": {"TeamId": {"TeamId": 1}}, "components": []},
         {"id": 9, "level": 2, "name": "Drill_1", "class": "BP_Drill_C", "class_chain": ["BP_Drill_C", "SDrillActor"],
          "world": moved(7000, 7000, 0), "components": []},
+        # Battle maps' persistent levels: the spectator start and an editor PlayerStart, unused.
+        {"id": 10, "level": 0, "name": "PlayerStart_0", "class": "PlayerStart", "class_chain": ["PlayerStart", "Actor"],
+         "world": moved(1, 2, 3), "components": []},
+        {"id": 11, "level": 0, "name": "Spectator", "class": "SSpectatorPlayerStart", "class_chain": ["SSpectatorPlayerStart", "Actor"],
+         "world": moved(1, 2, 9000), "components": []},
     ]
     meshes = {mesh: {"model": "assets/tetra.uemodel"} for mesh in (ROCK, TREE, DRILL)}
     write_scene(export_dir, "Arena", levels, actors, meshes=meshes)
@@ -177,6 +182,10 @@ class TestPins(unittest.TestCase):
         self.assertEqual(cook.slim_point(self._point("spawn", team=1)),
                          {"type": "spawn", "team": 1, "position": [1.0, 2.1, 3.0], "yaw": 90.0})
 
+    def test_spawn_without_a_label_text_has_no_label(self):
+        point = self._point("spawn", {"SpawnScreenLabel": {"SourceString": ""}})
+        self.assertNotIn("label", cook.slim_point(point))
+
     def test_probe_order_and_capture_zone(self):
         zone = {"component": "CaptureZoneComponent", "half_extent": [5000.0, 5000.0, 6250.0]}
         pin = cook.slim_point(self._point("warp_probe", {"Order": 2}, [zone]))
@@ -206,6 +215,65 @@ class TestPins(unittest.TestCase):
         }}
         pins = cook.mode_pins(objectives, ["Arena_Spearhead", "arena_crusher"])
         self.assertEqual([pin["type"] for pin in pins], ["spawn", "drill"])
+
+
+LANE_LABEL = {"TableId": "/Game/Sparrow/Localization/ST_Firing_Range.ST_Firing_Range", "Key": "FR_PlayerStart_FiringRange",
+              "SourceString": "Firing Range", "LocalizedString": "Firing Range"}
+
+
+def write_range(export_dir):
+    """Range: no game-mode sublevel; two labelled player starts, a spectator start and a
+    rock in the persistent level, a test sublevel with nothing in it but a rock."""
+    os.makedirs(os.path.join(export_dir, "assets"), exist_ok=True)
+    write_config(export_dir)
+    with open(os.path.join(export_dir, "assets", "tetra.uemodel"), "wb") as model_file:
+        model_file.write(build_model(TETRA_VERTICES, TETRA_INDICES))
+    levels = [
+        {"index": 0, "name": "Range", "kind": "persistent", "parent": None},
+        {"index": 1, "name": "Range_test", "kind": "streaming_dynamic", "parent": 0},
+    ]
+    start = {"class": "BP_TeamPlayerStart_C", "class_chain": ["BP_TeamPlayerStart_C", "STeamPlayerStart", "PlayerStart"],
+             "template": "Start", "components": []}
+    actors = [
+        static_mesh(0, 0, ROCK, moved(0, 0, 0)),
+        {**start, "id": 1, "level": 0, "name": "Lane", "world": {"t": [-39200, -33800, 6792], "q": [0, 0, 0.7071067811865476, 0.7071067811865476], "s": [1, 1, 1]},
+         "props": {"SpawnScreenLabel": LANE_LABEL, "TeamId": {"TeamId": 0}}},
+        {**start, "id": 2, "level": 0, "name": "Arena", "world": moved(100, 200, 300),
+         "props": {"SpawnScreenLabel": {**LANE_LABEL, "Key": "FR_PlayerStart_Arena", "SourceString": "Arena"}, "TeamId": {"TeamId": 0}}},
+        {"id": 3, "level": 0, "name": "Spectator", "class": "SSpectatorPlayerStart", "class_chain": ["SSpectatorPlayerStart", "Actor"],
+         "world": moved(0, 0, 9000), "components": []},
+        static_mesh(4, 1, ROCK, moved(10, 10, 0)),
+    ]
+    # The Blueprint default has no label: an empty text.
+    templates = {"Start": {"SpawnScreenLabel": {"SourceString": ""}, "TeamId": {"TeamId": 1}}}
+    meshes = {ROCK: {"model": "assets/tetra.uemodel"}}
+    write_scene(export_dir, "Range", levels, actors, templates, meshes)
+
+
+class TestCookMapWithoutModes(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+        write_range(str(self.root / "export"))
+        self.pins = cook.cook_map(self.root / "export", "Range", MODES, self.root / "out", fake_gltfpack(self.root), self.root / "cache")
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_the_map_gets_its_own_mode_with_the_persistent_levels_spawns(self):
+        self.assertEqual(list(self.pins["modes"]), ["Range"])
+        mode = self.pins["modes"]["Range"]
+        self.assertEqual((mode["sublevels"], mode["file"]), ([], None))
+        self.assertEqual(mode["pins"], [
+            {"type": "spawn", "team": 0, "position": [-39200.0, -33800.0, 6792.0], "yaw": 90.0,
+             "label": {key: LANE_LABEL[key] for key in ("TableId", "Key", "SourceString")}},
+            {"type": "spawn", "team": 0, "position": [100.0, 200.0, 300.0], "yaw": 0.0,
+             "label": {"TableId": LANE_LABEL["TableId"], "Key": "FR_PlayerStart_Arena", "SourceString": "Arena"}},
+        ])
+
+    def test_the_collision_file_knows_the_mode(self):
+        document, _ = collision.decode((self.root / "out" / "Range.collision.bin").read_bytes())
+        self.assertEqual(document["modes"], {"Range": []})
 
 
 class TestCookMap(unittest.TestCase):

@@ -15,7 +15,8 @@ from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 import numpy as np
 
 # Level kinds that are part of the map no matter which game mode is played.
-ALWAYS_KINDS = ("persistent", "streaming_always_loaded")
+PERSISTENT_KIND = "persistent"
+ALWAYS_KINDS = (PERSISTENT_KIND, "streaming_always_loaded")
 DYNAMIC_KIND = "streaming_dynamic"
 INSTANCE_KIND = "level_instance"
 
