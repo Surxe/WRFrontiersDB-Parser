@@ -21,6 +21,7 @@ ENGINE_CHANNELS = (["WorldStatic", "WorldDynamic", "Pawn", "Visibility", "Camera
                    + [f"EngineTraceChannel{i}" for i in range(1, 7)] + [f"GameTraceChannel{i}" for i in range(1, 19)])
 CHANNEL_COUNT = 32
 PAWN = 2
+VISIBILITY = 3
 QUERY_ENABLED = {"QueryOnly", "QueryAndPhysics", "QueryAndProbe"}
 ROBOT_PROFILE = "Pawn"
 CUSTOM = "Custom"
@@ -184,3 +185,14 @@ class CollisionProfiles:
         return (collision["enabled"] in QUERY_ENABLED
                 and robot["responses"][collision["object_type"]] == "Block"
                 and collision["responses"][PAWN] == "Block")
+
+    def blocks_visibility(self, collision: dict) -> bool:
+        """Whether a resolved collision blocks a line trace on the Visibility channel with default
+        response params: the crosshair's aim trace (``STargetComponent::CalculateTarget``,
+        ``LineTraceSingleByChannel`` on ``ConvertToCollisionChannel(TraceTypeQuery1)``, response params
+        ``FCollisionResponseContainer::DefaultResponseContainer``). The hit is the lesser of the
+        component's response to Visibility and the query's response to the component's object type
+        (the channel defaults)."""
+        return (collision["enabled"] in QUERY_ENABLED
+                and self.default_responses[collision["object_type"]] == "Block"
+                and collision["responses"][VISIBILITY] == "Block")

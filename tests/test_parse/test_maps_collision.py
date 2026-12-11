@@ -69,6 +69,14 @@ class TestProfiles(unittest.TestCase):
         self.assertEqual(blocks, {"BlockAll": True, "BlockAllDynamic": True, "InvisibleWall": True, "DestructibleBlockAll": True,
                                   "NoCollision": False, "OverlapAllDynamic": False, "Walking": False})
 
+    def test_visibility_block_test(self):
+        # The aim trace: the component's Visibility response and the channel default of its object type.
+        blocks = {name: self.profiles.blocks_visibility(self.profiles.profile(name))
+                  for name in ("BlockAll", "BlockAllDynamic", "InvisibleWall", "DestructibleBlockAll", "NoCollision",
+                               "OverlapAllDynamic", "Walking", "Pawn")}
+        self.assertEqual(blocks, {"BlockAll": True, "BlockAllDynamic": True, "InvisibleWall": False, "DestructibleBlockAll": True,
+                                  "NoCollision": False, "OverlapAllDynamic": True, "Walking": False, "Pawn": False})
+
 
 class TestResolve(unittest.TestCase):
     def setUp(self):
@@ -245,6 +253,9 @@ class TestBuild(unittest.TestCase):
             {"id": 11, "level": 0, "name": "Trigger", "class": "BP_Gate_C", "class_chain": ["BP_Gate_C", "Actor"],
              "world": IDENTITY, "components": [{"name": "Box", "native": "UBoxComponent", "kind": "box", "world": world([0, 0, 0], s=[1, 2, 3]),
                                                  "shape": {"box_extent": [10, 10, 10]}, "collision": {"profile": "BlockAll"}}]},
+            {"id": 13, "level": 0, "name": "Sight", "class": "BP_Screen_C", "class_chain": ["BP_Screen_C", "Actor"],
+             "world": IDENTITY, "components": [{"name": "Box", "native": "UBoxComponent", "kind": "box", "world": world([0, 0, 2000]),
+                                                 "shape": {"box_extent": [10, 10, 10]}, "collision": {"profile": "OverlapAllDynamic"}}]},
             {"id": 12, "level": 0, "name": "Landscape", "class": "Landscape", "class_chain": ["Landscape", "Actor"], "world": landscape_world,
              "components": [
                  {"name": "LandscapeHeightfieldCollisionComponent_0", "native": "CookedLandscapeCollisionComponent",
@@ -284,7 +295,8 @@ class TestBuild(unittest.TestCase):
     def test_counts(self):
         # Rock placements: base, mode, lighting, hidden, destructible, platform = 6; the brush adds a hull.
         counts = self.document["counts"]
-        self.assertEqual((counts["boxes"], counts["spheres"], counts["hull_instances"]), (6 + 1, 6, 6 + 1))
+        # Boxes: plus the trigger box and the Visibility-only box.
+        self.assertEqual((counts["boxes"], counts["spheres"], counts["hull_instances"]), (6 + 2, 6, 6 + 1))
         self.assertEqual((counts["hulls"], counts["meshes"], counts["mesh_instances"], counts["heightfields"]), (2, 2, 2, 1))
         parts = self.read(self.document["spheres"]["meta"])[:, 0]
         self.assertEqual(sorted(parts.tolist()), [0, 0, 0, 0, 1, 2])
@@ -319,11 +331,32 @@ class TestBuild(unittest.TestCase):
         self.assertIn(names["destructible"], flags)
         self.assertIn(names["moving"], flags)
         box_meta = self.read(self.document["boxes"]["meta"])
-        self.assertEqual(box_meta[-1, 1], names["hidden"])  # the box component: nothing drawn
+        self.assertEqual(box_meta[-2, 1], names["hidden"])  # the box component: nothing drawn
         destructible = [row for row in self.read(self.document["spheres"]["meta"]) if row[1] == names["destructible"]]
         self.assertEqual(self.document["channels"][destructible[0][2]], "Destructible")
         sources = [self.document["sources"][row[3]] for row in self.read(self.document["spheres"]["meta"])]
         self.assertIn("BP_Crate_C/SM_Rock", sources)
+
+    def test_visibility_flags(self):
+        names = self.document["flags"]
+        self.assertEqual((names["visibility_ignore"], names["visibility_only"]), (64, 128))
+        sources = self.document["sources"]
+        box_meta = self.read(self.document["boxes"]["meta"])
+        # OverlapAllDynamic: the robot passes through, the Visibility trace stops.
+        self.assertEqual(sources[box_meta[-1, 3]], "BP_Screen_C/Box")
+        self.assertEqual(box_meta[-1, 1], names["hidden"] | names["visibility_only"])
+        self.assertEqual(box_meta[-2, 1] & (names["visibility_only"] | names["visibility_ignore"]), 0)  # BlockAll
+        # The blocking volume is InvisibleWall: it ignores Visibility.
+        hull_meta = self.read(self.document["hull_instances"]["meta"])
+        volume = [row for row in hull_meta if sources[row[3]].startswith("BlockingVolume/")]
+        self.assertEqual(len(volume), 1)
+        self.assertTrue(volume[0][1] & names["visibility_ignore"])
+        self.assertFalse(volume[0][1] & names["visibility_only"])
+        # Meshes and the landscape block both.
+        for kind in ("spheres", "mesh_instances", "heightfields"):
+            self.assertFalse((self.read(self.document[kind]["meta"])[:, 1] & (names["visibility_only"] | names["visibility_ignore"])).any(), kind)
+        self.assertEqual(self.built.stats["visibility only"], 1)
+        self.assertEqual(self.document["version"], 2)
 
     def test_complex_as_simple_mesh_and_landscape_mesh(self):
         mesh_instances = self.read(self.document["mesh_instances"]["transform"])
