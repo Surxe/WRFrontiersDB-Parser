@@ -1,8 +1,11 @@
-"""What a robot collides with on a map, as ``Maps/<Map>.collision.bin``.
+"""What a robot collides with on a map, and what its crosshair's aim trace hits, as
+``Maps/<Map>.collision.bin``.
 
 A robot's movement capsule sweeps against the components whose collision blocks it
-(``collision_profiles.CollisionProfiles.blocks_robot``), and of those only against the geometry a
-simple query hits:
+(``collision_profiles.CollisionProfiles.blocks_robot``). The aim trace is a simple line trace on the
+Visibility channel (``blocks_visibility``); the components only it blocks are exported too, flagged
+``visibility_only``, and the robot's colliders it passes through are flagged ``visibility_ignore``.
+Both queries hit only the geometry a simple query hits:
 
 - ``DefaultShapeComplexity`` is ``CTF_UseSimpleAsComplex`` in the game's config, so a mesh at the
   default trace flag collides by its simple shapes (boxes, spheres, capsules, convex hulls). A mesh
@@ -42,7 +45,7 @@ from .bake import _is_map_boundary, enclosing_volume_flags, FLAG_MAP_BOUNDARY, F
 from .collision_profiles import CUSTOM, CollisionProfiles, enabled_name
 from .scene import ALWAYS_KINDS, DYNAMIC_KIND, Scene, quat_matrix
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 2: the Visibility flags and the Visibility-only colliders
 MAGIC = b"WRFC"
 _JSON_CHUNK = 0x4E4F534A
 _BINARY_CHUNK = 0x004E4942
@@ -57,8 +60,14 @@ FLAG_MOVING = 16  # moves in a match (SMovingPlatform); exported where it starts
 # of a complex-as-simple mesh in sweeps unless the swept shape starts overlapping them
 # (ChaosInterfaceUtils.cpp SetCullsBackFaceRaycast(!bDoubleSided); FTriangleMeshSweepVisitor::VisitSweep).
 FLAG_DOUBLE_SIDED = 32
+# The Visibility channel, which the crosshair's aim trace runs on (``CollisionProfiles.blocks_visibility``).
+# Its response is per component, not per kind: the Firing Range's boundary mesh ignores it, CrashSite's
+# spline walls block it, blocking volumes go either way.
+FLAG_VISIBILITY_IGNORE = 64  # blocks the robot; a Visibility trace passes through it
+FLAG_VISIBILITY_ONLY = 128  # blocks a Visibility trace only; the robot passes through it
 FLAG_NAMES = {"hidden": FLAG_HIDDEN, "boundary": FLAG_BOUNDARY, "ceiling": FLAG_CEILING,
-              "destructible": FLAG_DESTRUCTIBLE, "moving": FLAG_MOVING, "double_sided": FLAG_DOUBLE_SIDED}
+              "destructible": FLAG_DESTRUCTIBLE, "moving": FLAG_MOVING, "double_sided": FLAG_DOUBLE_SIDED,
+              "visibility_ignore": FLAG_VISIBILITY_IGNORE, "visibility_only": FLAG_VISIBILITY_ONLY}
 
 SIMPLE_AS_COMPLEX = "CTF_UseSimpleAsComplex"
 COMPLEX_AS_SIMPLE = "CTF_UseComplexAsSimple"
@@ -548,10 +557,17 @@ def build(scene: Scene, profiles: CollisionProfiles, modes: Dict[str, List[str]]
                 out.stats["dropped (sublevel not loaded)"] += 1
                 continue
             collision = resolve(profiles, actor, component, response_sets, builder.mesh_info, builder.unknown)
-            if not profiles.blocks_robot(collision):
+            robot = profiles.blocks_robot(collision)
+            visibility = profiles.blocks_visibility(collision)
+            if not robot and not visibility:
                 out.stats["not blocking"] += 1
                 continue
             flags = actor_flags
+            if not visibility:
+                flags |= FLAG_VISIBILITY_IGNORE
+            if not robot:
+                flags |= FLAG_VISIBILITY_ONLY
+                out.stats["visibility only"] += 1
             if component.get("visible") is False or component.get("hidden_in_game") or kind in ("brush", "box", "sphere", "capsule"):
                 flags |= FLAG_HIDDEN
             if profiles.channel_names[collision["object_type"]] == "Destructible":
@@ -589,7 +605,7 @@ def build(scene: Scene, profiles: CollisionProfiles, modes: Dict[str, List[str]]
                     continue
                 first = len(out.hull_instances)
                 builder.add_body({"convex": hulls}, [_transform(component["world"])], meta, None)
-                if "BlockingVolume" in chain:
+                if "BlockingVolume" in chain and robot:
                     corners = np.concatenate([_flat(hull["vertices"], 3) for hull in hulls])
                     t, q, s = _transform(component["world"])
                     world = (corners * s) @ quat_matrix(q).T + t
@@ -664,8 +680,10 @@ def encode(collision: MapCollision) -> bytes:
         "format": "wrf-collision",
         "version": FORMAT_VERSION,
         "map": collision.map_name,
-        "query": ("what a robot's movement capsule (collision profile Pawn) blocks on: simple shapes, "
-                  "complex-as-simple triangle meshes and the landscape collision"),
+        "query": ("what a robot's movement capsule (collision profile Pawn) blocks on, and what a Visibility "
+                  "line trace (the crosshair's aim) blocks on: simple shapes, complex-as-simple triangle meshes and "
+                  "the landscape collision. Flag visibility_only: the robot passes through it; visibility_ignore: "
+                  "the Visibility trace passes through it"),
         "layout": FORMAT,
         "flags": FLAG_NAMES,
         "channels": collision.channels,
