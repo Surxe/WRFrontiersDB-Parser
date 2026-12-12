@@ -23,17 +23,21 @@ Schema (goal: minimal storage, fast to convert, universally applicable):
       "boxes":    [ {bone, center:[x,y,z], rot:[pitch,yaw,roll], extent:[x,y,z], armor_zone?} ],
       "spheres":  [ {bone, center:[x,y,z], radius, armor_zone?} ],
       # armor_zone: health pool id of the prim's component (e.g. "DA_ArmorZone_LeftLeg.0"), when linked
-      "meshes":   [ {asset, verts:[x,y,z,...], indices:[a,b,c,...], num_tris, armor_zone?} ]  # module space, LOD0
+      "meshes":   [ {asset, verts:[x,y,z,...], indices:[a,b,c,...], num_tris, armor_zone?, skin?} ]  # module space, LOD0
+      # skin (chassis with a rig only, see load_ueformat_skin): {"runs": [bone,count,...], "blends": [[vertex,bone,weight,...]]}
     }
 """
 
 import json
+import numpy as np
 from loguru import logger
 
 from utils import OPTIONS, asset_path_to_file_path, get_json_data, resolve_path_case_insensitive, asset_to_data
 from maps.ueformat import read_uemodel
 
 MODEL_FILE_VERSION = 1
+# cm. The module's bones are rounded, so a chain of them drifts by a few hundredths.
+MAX_BIND_DIFFERENCE = 0.2
 
 
 # ---------------- .uemodel (UEFormat) geometry reading ----------------
@@ -63,6 +67,66 @@ def load_ueformat_bones(uemodel_path):
         'rot': [round(r, 6) for r in bone.rotation],
         'scale': [round(s, 4) for s in bone.scale],
     } for bone in bones]
+
+
+def _component_matrices(bones):
+    """Component-space 4x4 matrices (column vectors) of (parent, position, rotation, scale) bones, parents first."""
+    matrices = []
+    for parent, position, (x, y, z, w), scale in bones:
+        local = np.eye(4)
+        local[:3, :3] = np.array([
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]) * np.asarray(scale if scale is not None else (1, 1, 1))
+        local[:3, 3] = position
+        matrices.append(matrices[parent] @ local if parent >= 0 else local)
+    return matrices
+
+def load_ueformat_skin(uemodel_path, module_bones):
+    """The bones that move each LOD0 vertex, as indices into the module's bones.
+
+    "runs" names every vertex's heaviest bone, run-length encoded in vertex order: [bone, count, bone, count, ...].
+    Nearly all vertices follow that bone alone; the others are listed in "blends" with all their bones:
+    [vertex, bone, weight, bone, weight, ...]. Raises when a vertex has no bone, or when the module lacks a
+    bone or has it in another pose than the mesh is bound to (the skin would then need its own bind pose).
+    """
+    name2i = {bone['name']: i for i, bone in enumerate(module_bones)}
+    model = read_uemodel(uemodel_path)
+    lod = model.lods[0]
+    if lod.weights is None or not model.bones:
+        raise ValueError(f"{uemodel_path}: no skin weights")
+    count = len(lod.vertices)
+    influences = np.bincount(lod.weights["vertex"], minlength=count)
+    if len(influences) != count or (influences == 0).any():
+        raise ValueError(f"{uemodel_path}: vertices without a bone")
+    missing = {model.bones[i].name for i in np.unique(lod.weights["bone"])} - name2i.keys()
+    if missing:
+        raise ValueError(f"{uemodel_path}: the module's skeleton has no {sorted(missing)}")
+    mesh_bind = _component_matrices([(b.parent, b.position, b.rotation, b.scale) for b in model.bones])
+    module_bind = _component_matrices([(b['parent'], b['pos'], b['rot'], b['scale']) for b in module_bones])
+    for i in np.unique(lod.weights["bone"]).tolist():
+        name = model.bones[i].name
+        if np.abs(mesh_bind[i] - module_bind[name2i[name]]).max() > MAX_BIND_DIFFERENCE:
+            raise ValueError(f"{uemodel_path}: bound to another pose of {name} than the module's")
+    to_module = np.array([name2i.get(bone.name, -1) for bone in model.bones])
+
+    # By vertex, the heaviest bone first.
+    weights = lod.weights[np.lexsort((-lod.weights["weight"], lod.weights["vertex"]))]
+    bones = to_module[weights["bone"]]
+    first = np.concatenate(([0], np.cumsum(influences)[:-1]))
+    heaviest = bones[first]
+    starts = np.concatenate(([0], np.flatnonzero(np.diff(heaviest)) + 1))
+    lengths = np.diff(np.concatenate((starts, [count])))
+    runs = np.column_stack((heaviest[starts], lengths)).reshape(-1).tolist()
+
+    blends = []
+    for vertex in np.flatnonzero(influences > 1).tolist():
+        blend = [vertex]
+        for i in range(first[vertex], first[vertex] + influences[vertex]):
+            blend += [int(bones[i]), round(float(weights["weight"][i]), 4)]
+        blends.append(blend)
+    return {'runs': runs, 'blends': blends}
 
 
 # ---------------- asset resolution ----------------
@@ -313,12 +377,29 @@ def _load_mesh_bones(module_id, uemodel):
                        f"using the skeleton asset's ref pose: {e}")
         return None
 
+def _has_rig(character_module):
+    """Whether the Site can pose this module's bones: only a chassis whose Control Rig is parsed."""
+    ref = getattr(character_module, 'chassis_animation_ref', None)
+    if not ref:
+        return False
+    from parsers.chassis_animation import ChassisAnimation
+    return bool(getattr(ChassisAnimation.get_from_ref(ref), 'rig_id', None))
+
+def _load_skin(module_id, uemodel_path, bones):
+    """A chassis mesh's skin, or None with an error: the Site can then draw it only unposed."""
+    try:
+        return load_ueformat_skin(uemodel_path, bones)
+    except ValueError as e:
+        logger.error(f"Model extraction {module_id}: no skin, so its legs cannot be posed: {e}")
+        return None
+
 def extract_module_model(character_module):
     """Build the minimal model structure for one CharacterModule. Returns dict or None."""
     mesh_refs = getattr(character_module, 'meshes', []) or []
     if not mesh_refs:
         return None
 
+    has_rig = _has_rig(character_module)
     bones = []
     sockets = []
     capsules, boxes, spheres = [], [], []
@@ -386,6 +467,8 @@ def extract_module_model(character_module):
                 }
                 if ref.get('armor_zone'):
                     mesh['armor_zone'] = ref['armor_zone']
+                if has_rig:
+                    mesh['skin'] = _load_skin(character_module.id, uemodel_path, bones)
                 meshes.append(mesh)
             except Exception as e:
                 logger.debug(f"Model extraction {character_module.id}: geometry failed for {uemodel_path}: {e}")

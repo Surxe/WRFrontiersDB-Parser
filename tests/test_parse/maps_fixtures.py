@@ -29,16 +29,18 @@ def attribute_set(attributes):
 
 
 def build_model(vertices=(), indices=(), hulls=(), bones=None, compressed=True, version=10, identifier="UEMODEL",
-                index_dtype="<u4"):
+                index_dtype="<u4", weights=None):
     """A UEFormat .uemodel: one LOD (if any vertices), convex hulls, and a skeleton of
-    ``bones`` = [(name, parent, pos, quat, scale)]."""
+    ``bones`` = [(name, parent, pos, quat, scale)], whose skin is ``weights`` = [(bone, vertex, weight)]."""
     root = []
     if len(vertices):
         vertex_data = struct.pack("<i", len(vertices)) + np.asarray(vertices, dtype="<f4").tobytes()
         index_data = struct.pack("<i", len(indices)) + np.asarray(indices, dtype=index_dtype).tobytes()
         materials = struct.pack("<i", 1) + fstring("Slot0") + fstring("/Game/M_Test.M_Test") + struct.pack("<ii", 0, len(indices) // 3)
-        lod = fstring("LOD0") + attribute_set([
-            attribute("VERTICES", vertex_data), attribute("INDICES", index_data), attribute("MATERIALS", materials)])
+        attributes = [attribute("VERTICES", vertex_data), attribute("INDICES", index_data), attribute("MATERIALS", materials)]
+        if weights is not None:
+            attributes.append(attribute("WEIGHTS", struct.pack("<i", len(weights)) + b"".join(struct.pack("<hif", *w) for w in weights)))
+        lod = fstring("LOD0") + attribute_set(attributes)
         root.append(attribute("LODS", struct.pack("<i", 1) + lod))
     if hulls:
         hull_data = struct.pack("<i", len(hulls))
