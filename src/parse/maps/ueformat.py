@@ -1,7 +1,8 @@
 """Reader for the UEFormat ``.uemodel`` files BatchExport writes.
 
 One reader for every consumer: the module models (``parsers/model.py``: skeletal
-meshes, their LOD0 and reference skeleton) and the maps (static meshes and their
+meshes, their LOD0 and reference skeleton; ``parsers/model_render.py``: LOD0 with its
+normals, UVs and material sections) and the maps (static meshes and their
 convex collision hulls). Values are left exactly as stored: Unreal space,
 centimeters, local to the mesh.
 
@@ -9,7 +10,7 @@ Layout (version 10 and later): a header (magic, identifier, version, object name
 and path, compression), then a body of nested named attributes. An attribute is
 ``[fstring name][i32 byte length][payload]``; an attribute set is a count followed
 by that many attributes. The root set holds ``LODS`` (count, then per LOD a name
-and an attribute set: ``VERTICES``, ``INDICES``, ``MATERIALS``, ...), ``COLLISION``
+and an attribute set: ``VERTICES``, ``NORMALS``, ``TEXCOORDS``, ``INDICES``, ``MATERIALS``, ...), ``COLLISION``
 (convex hulls) and, for a skeletal mesh, ``SKELETON`` (an attribute set holding
 ``BONES``).
 """
@@ -45,6 +46,8 @@ class Lod:
     vertices: np.ndarray  # (N, 3) float32
     indices: np.ndarray  # (M, 3) uint32
     sections: List[MaterialSection] = field(default_factory=list)
+    normals: Optional[np.ndarray] = None  # (N, 3) float32, unit length; None when not stored
+    uvs: Optional[np.ndarray] = None  # (N, 2) float32, the first UV set (UV0); None when not stored
 
 
 @dataclass
@@ -156,6 +159,18 @@ def _read_lod(reader: _Reader) -> Lod:
     vertices = _Reader(attributes["VERTICES"]).array("<f4", 3)
     indices = _read_indices(attributes["INDICES"])
 
+    normals = None
+    if "NORMALS" in attributes:
+        # Per vertex: the tangent basis sign (W), then the normal.
+        normals = _Reader(attributes["NORMALS"]).array("<f4", 4)[:, 1:]
+
+    uvs = None
+    if "TEXCOORDS" in attributes:
+        uv_reader = _Reader(attributes["TEXCOORDS"])
+        if uv_reader.int32() > 0:
+            uv_reader.string()  # the set's name, UV0
+            uvs = uv_reader.array("<f4", 2)
+
     sections = []
     if "MATERIALS" in attributes:
         section_reader = _Reader(attributes["MATERIALS"])
@@ -165,7 +180,7 @@ def _read_lod(reader: _Reader) -> Lod:
             first_index = section_reader.int32()
             num_faces = section_reader.int32()
             sections.append(MaterialSection(slot, material, first_index, num_faces))
-    return Lod(name, vertices, indices, sections)
+    return Lod(name, vertices, indices, sections, normals, uvs)
 
 
 def _read_hull(reader: _Reader) -> ConvexHull:

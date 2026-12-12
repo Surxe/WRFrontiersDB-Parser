@@ -6,3 +6,4 @@ requests==2.32.5
 zstandard==0.23.0
 numpy==2.4.6
 
+pillow==13.0.0

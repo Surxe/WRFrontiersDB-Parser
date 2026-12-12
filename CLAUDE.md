@@ -20,6 +20,10 @@ one repo that changes on every patch; the human process for that is
   reader, also used by `parsers/model.py`), `scene.py` / `bake.py` / `objectives.py` (the map
   export as mesh library + instances, and its gameplay objects), `cook.py` (the GLBs + pins
   under `Maps/`). The map list is `parsers/map.py`.
+- `src/parse/parsers/model.py` - the hitbox + untextured models (`Models/<id>.json`);
+  `parsers/model_render.py` - the painted models (`Models/Render/<id>.glb` + `.json`, the
+  masks under `Models/Textures/`), with `parsers/paint.py` (how M_Robot paints a part, and
+  the ID-mask color to sub-material mapping).
 - `src/push/push.py` - push to the data repo (the pipeline does this; you never do).
 - `tools/` - `patch_day.sh`, `warning_report.py`, `asset-viewer/`.
 

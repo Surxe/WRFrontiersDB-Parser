@@ -26,6 +26,19 @@ class TestReadUEModel(unittest.TestCase):
             output_file.write(data)
         return model_file
 
+    def test_normals_and_uvs(self):
+        normals = [[0, 0, 1]] * 4
+        uvs = [[0, 0], [1, 0], [0, 1], [0.5, 0.5]]
+        model = ueformat.read_uemodel(self._write(build_model(VERTICES, INDICES, normals=normals, uvs=uvs)))
+        lod = model.lods[0]
+        np.testing.assert_array_equal(lod.normals, normals)
+        np.testing.assert_array_equal(lod.uvs, uvs)
+
+    def test_no_normals_or_uvs(self):
+        lod = ueformat.read_uemodel(self._write(build_model(VERTICES, INDICES))).lods[0]
+        self.assertIsNone(lod.normals)
+        self.assertIsNone(lod.uvs)
+
     def test_read_compressed(self):
         model = ueformat.read_uemodel(self._write(build_model(VERTICES, INDICES)))
         self.assertEqual(model.object_path, "/Game/SM_Test.SM_Test")

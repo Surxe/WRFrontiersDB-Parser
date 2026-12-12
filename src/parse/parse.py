@@ -16,6 +16,8 @@ from options import OPTIONS
 
 from parsers.module import *
 from parsers.model import parse_models
+from parsers.model_render import parse_model_renders
+from parsers.skin import parse_customizations
 from parsers.localization import *
 from parsers.pilot import *
 from parsers.progression_table import *
@@ -47,7 +49,9 @@ def main():
     parse_factory_presets()
     parse_powerups()
     parse_shop_cards()
+    parse_customizations()  # every Material and Skin, for the painted models; after the progression table
     parse_models()  # hitbox + untextured models; relies on CharacterModules parsed by parse_modules()
+    parse_model_renders()  # painted models (Models/Render, Models/Textures); relies on CharacterModules
     if OPTIONS.should_parse_maps:
         parse_maps()  # 3D maps; relies on localizations and game modes
     enrich()

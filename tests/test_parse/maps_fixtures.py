@@ -29,16 +29,30 @@ def attribute_set(attributes):
 
 
 def build_model(vertices=(), indices=(), hulls=(), bones=None, compressed=True, version=10, identifier="UEMODEL",
-                index_dtype="<u4"):
+                index_dtype="<u4", normals=None, uvs=None, sections=None):
     """A UEFormat .uemodel: one LOD (if any vertices), convex hulls, and a skeleton of
-    ``bones`` = [(name, parent, pos, quat, scale)]."""
+    ``bones`` = [(name, parent, pos, quat, scale)]. ``normals`` / ``uvs`` (one per vertex)
+    are written when given; ``sections`` = [(slot, material path, first index, face count)],
+    by default one section over every triangle."""
     root = []
     if len(vertices):
         vertex_data = struct.pack("<i", len(vertices)) + np.asarray(vertices, dtype="<f4").tobytes()
         index_data = struct.pack("<i", len(indices)) + np.asarray(indices, dtype=index_dtype).tobytes()
-        materials = struct.pack("<i", 1) + fstring("Slot0") + fstring("/Game/M_Test.M_Test") + struct.pack("<ii", 0, len(indices) // 3)
-        lod = fstring("LOD0") + attribute_set([
-            attribute("VERTICES", vertex_data), attribute("INDICES", index_data), attribute("MATERIALS", materials)])
+        if sections is None:
+            sections = [("Slot0", "/Game/M_Test.M_Test", 0, len(indices) // 3)]
+        materials = struct.pack("<i", len(sections))
+        for slot, material, first_index, num_faces in sections:
+            materials += fstring(slot) + fstring(material) + struct.pack("<ii", first_index, num_faces)
+        attributes = [attribute("VERTICES", vertex_data)]
+        if normals is not None:
+            # Per vertex: the tangent basis sign (W), then the normal.
+            signed = np.hstack([np.ones((len(normals), 1)), np.asarray(normals)]).astype("<f4")
+            attributes.append(attribute("NORMALS", struct.pack("<i", len(normals)) + signed.tobytes()))
+        if uvs is not None:
+            uv_set = fstring("UV0") + struct.pack("<i", len(uvs)) + np.asarray(uvs, dtype="<f4").tobytes()
+            attributes.append(attribute("TEXCOORDS", struct.pack("<i", 1) + uv_set))
+        attributes += [attribute("INDICES", index_data), attribute("MATERIALS", materials)]
+        lod = fstring("LOD0") + attribute_set(attributes)
         root.append(attribute("LODS", struct.pack("<i", 1) + lod))
     if hulls:
         hull_data = struct.pack("<i", len(hulls))
