@@ -7,6 +7,7 @@ from parsers.object import ParseObject
 from parsers.ability import Ability, p_movement_component, p_collision_component, p_actor_class, p_this_distance_setting
 from parsers.movement_type import MovementType
 from parsers.armor_zone import ArmorZone
+from parsers.chassis_animation import p_jump_reaction
 from utils import ParseTarget, asset_to_data, parse_colon_colon, parse_curve, parse_curve_asset, merge_dicts, process_key_to_parser_function, asset_to_asset_path
 from loguru import logger
 
@@ -19,7 +20,8 @@ class CharacterModule(ParseObject):
         props = cdo_data["Properties"]
 
         key_to_parser_function = {
-            "RootComponent": None,
+            # Only a chassis has a movement type, and only its mesh's animation class has a jump reaction
+            "RootComponent": (p_jump_reaction, "jump_reaction") if "MovementType" in props else None,
             "ModuleScaler": (self._p_module_scalar, "module_scaler"),
             "ModuleLevel": "value", #no clue what this means, its an integer like 17
             "ModuleDataAsset": None, # references index 0 which ofc references this spot, so ignoring it
@@ -96,11 +98,11 @@ class CharacterModule(ParseObject):
         
         # Store data that wasn't parsed separately into defaultable_data
         other_data = dict()
-        keys_to_store_as_attrs = ['module_scaler', 'fire_modes', 'abilities_refs', 'movement_type_ref', 'meshes', 'adapters', 'camera_parameters']
+        keys_to_store_as_attrs = ['module_scaler', 'fire_modes', 'abilities_refs', 'movement_type_ref', 'meshes', 'adapters', 'camera_parameters', 'jump_reaction']
         for key, value in parsed_data.items():
             if key not in keys_to_store_as_attrs:
                 other_data[key] = value
-            else:
+            elif value is not None:
                 setattr(self, key, value)
 
         # Only store in obj if not empty
