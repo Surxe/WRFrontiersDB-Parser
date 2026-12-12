@@ -31,6 +31,7 @@ from parsers.shop_card import ShopCard, parse_shop_cards
 from parsers.rarity_upgrade_cost import RarityUpgradeCost
 from parsers.stat import Stat
 from parsers.armor_zone import ArmorZone, parse_armor_zones
+from parsers.chassis_animation import ChassisAnimation
 from parsers.map import Map, parse_maps
 def main():
     """Main parsing function - uses global OPTIONS singleton."""
@@ -70,6 +71,7 @@ def main():
     ModuleRarity.to_file()
     RarityUpgradeCost.to_file()
     CharacterModule.to_file()
+    ChassisAnimation.to_file()
     Ability.to_file()
     Faction.to_file()
     ModuleClass.to_file()
