@@ -18,6 +18,7 @@ and so is the class default object, should a Blueprint ever subclass BP_Characte
 
 from parsers.object import ParseObject
 from parsers.armor_zone import ArmorZone
+from parsers.camera_shake import p_speed_camera_shakes
 from utils import ParseTarget, ParseAction, asset_to_data, merge_dicts, parse_colon_colon, parse_curve, parse_curve_asset
 
 
@@ -103,8 +104,8 @@ class Character(ParseObject):
             "CameraArtillery": None, #camera
             "CameraShakeSource1P": None, #camera shake
             "CameraShakeSource3P": None, #camera shake
-            "LandedCameraShakeSettings": None, #camera shake
-            "ObjectImpactCameraShakeSettings": None, #camera shake
+            "LandedCameraShakeSettings": (p_speed_camera_shakes, "landed_camera_shake"), #the view's shake on a landing, for the movement simulator
+            "ObjectImpactCameraShakeSettings": (p_speed_camera_shakes, "object_impact_camera_shake"), #the same on hitting an object
             "CharacterViewManagerClass": None, #camera/view
             "DyingReactionClass": None, #voice line
             "TitanSpawnReactionClass": None, #voice line
