@@ -129,5 +129,37 @@ class TestParseModels(unittest.TestCase):
                 self.assertEqual(f.read(), '{"id":"B/C"}')
 
 
+class TestLoadUeformatSkin(unittest.TestCase):
+    """A mesh of 5 vertices whose own bones are in another order than the module's."""
+    MODULE = [_skel_bone('Pelvis', -1, (0, 0, 100)), _skel_bone('Foot', 0, (0, 0, -90))]
+    BONES = [('Pelvis', -1, (0, 0, 100), (0, 0, 0, 1), (1, 1, 1)), ('Unused', 0, (7, 7, 7), (0, 0, 0, 1), (1, 1, 1)),
+             ('Foot', 0, (0, 0, -90), (0, 0, 0, 1), (1, 1, 1))]
+
+    def _load(self, weights, module=None):
+        with tempfile.NamedTemporaryFile(suffix='.uemodel', delete=False) as f:
+            f.write(build_model(vertices=[(i, 0, 0) for i in range(5)], indices=[0, 1, 2], bones=self.BONES, weights=weights))
+        try:
+            return model.load_ueformat_skin(f.name, module or self.MODULE)
+        finally:
+            os.unlink(f.name)
+
+    def test_runs_and_blends(self):
+        # Grouped by bone, as the files are.
+        skin = self._load([(0, 0, 1.0), (0, 3, 0.25), (2, 1, 1.0), (2, 2, 1.0), (2, 3, 0.75), (2, 4, 1.0)])
+        self.assertEqual(skin, {'runs': [0, 1, 1, 4], 'blends': [[3, 1, 0.75, 0, 0.25]]})
+
+    def test_a_vertex_without_a_bone_raises(self):
+        with self.assertRaisesRegex(ValueError, 'vertices without a bone'):
+            self._load([(0, v, 1.0) for v in range(4)])
+
+    def test_a_used_bone_the_module_lacks_or_poses_otherwise_raises(self):
+        with self.assertRaisesRegex(ValueError, "no \\['Unused'\\]"):
+            self._load([(1, v, 1.0) for v in range(5)])
+        moved = [self.MODULE[0], _skel_bone('Foot', 0, (0, 0, -80))]
+        with self.assertRaisesRegex(ValueError, 'another pose of Foot'):
+            self._load([(2, v, 1.0) for v in range(5)], moved)
+        self._load([(0, v, 1.0) for v in range(5)], moved)  # not used, so it may differ
+
+
 if __name__ == '__main__':
     unittest.main()

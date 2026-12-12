@@ -9,7 +9,7 @@ Layout (version 10 and later): a header (magic, identifier, version, object name
 and path, compression), then a body of nested named attributes. An attribute is
 ``[fstring name][i32 byte length][payload]``; an attribute set is a count followed
 by that many attributes. The root set holds ``LODS`` (count, then per LOD a name
-and an attribute set: ``VERTICES``, ``INDICES``, ``MATERIALS``, ...), ``COLLISION``
+and an attribute set: ``VERTICES``, ``INDICES``, ``MATERIALS``, ``WEIGHTS``, ...), ``COLLISION``
 (convex hulls) and, for a skeletal mesh, ``SKELETON`` (an attribute set holding
 ``BONES``).
 """
@@ -25,6 +25,10 @@ import zstandard
 MAGIC = b"UEFORMAT"
 # First version that stores the body as nested named attributes, the only layout read here.
 MIN_VERSION = 10
+
+
+# One bone influence on one vertex; a vertex has one record per bone that moves it.
+WEIGHT_DTYPE = np.dtype([("bone", "<i2"), ("vertex", "<i4"), ("weight", "<f4")])
 
 
 class UEFormatError(ValueError):
@@ -45,6 +49,7 @@ class Lod:
     vertices: np.ndarray  # (N, 3) float32
     indices: np.ndarray  # (M, 3) uint32
     sections: List[MaterialSection] = field(default_factory=list)
+    weights: Optional[np.ndarray] = None  # skeletal meshes: (W,) records of WEIGHT_DTYPE
 
 
 @dataclass
@@ -165,7 +170,11 @@ def _read_lod(reader: _Reader) -> Lod:
             first_index = section_reader.int32()
             num_faces = section_reader.int32()
             sections.append(MaterialSection(slot, material, first_index, num_faces))
-    return Lod(name, vertices, indices, sections)
+    weights = None
+    if "WEIGHTS" in attributes:
+        weight_reader = _Reader(attributes["WEIGHTS"])
+        weights = np.frombuffer(weight_reader.take(weight_reader.int32() * WEIGHT_DTYPE.itemsize), dtype=WEIGHT_DTYPE)
+    return Lod(name, vertices, indices, sections, weights)
 
 
 def _read_hull(reader: _Reader) -> ConvexHull:

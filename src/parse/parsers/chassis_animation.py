@@ -19,6 +19,7 @@ import re
 
 from loguru import logger
 from parsers.object import ParseObject
+from parsers.rig import p_rig
 from utils import asset_to_data, asset_to_asset_path, asset_path_to_data, parse_curve_asset, path_to_id, process_key_to_parser_function
 
 # The monowheel's class (Helios) has its own settings (wheels, wings, carving) and no legs: not parsed yet.
@@ -106,7 +107,7 @@ class ChassisAnimation(ParseObject):
             "FlyingFootTargetXYScale": ("value", "flying_foot_target_xy_scale"),
             "LandingVelocityMultiplier": "value",
 
-            "ABP": None, #the Control Rig class, not exported
+            "ABP": (p_rig, "rig_id") if _is_two_legged(props) else None, #its Control Rig, written to Rigs/<rig_id>.json
             "SpreadValueOverStepPhase": None, #weapon spread
             "StepEndCameraShake": None, #not simulated yet
             "ImpactDamageData": None, #reaction to damage taken
@@ -121,6 +122,11 @@ class ChassisAnimation(ParseObject):
             "bDoNotEvenTickOnMaxLOD": None, #performance
             "bShouldTickOnDedicatedServer": None, #performance
         }, props, log_descriptor="ChassisAnimation")
+
+
+def _is_two_legged(props: dict) -> bool:
+    """The Site walks no others yet, so only these chassis' rigs are parsed."""
+    return len(props.get("FootPairs", [])) == 1
 
 
 def merged_class_defaults(defaults: dict) -> dict:

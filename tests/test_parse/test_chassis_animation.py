@@ -132,6 +132,13 @@ class TestChassisAnimation(unittest.TestCase):
         self.assertEqual(self.siren()["foot_pairs"][0]["left"],
                          {"foot_bone": "FootY_L", "knee_pitch_ref_bone": "ThigY_L", "knee_roll_ref_bone": "ThigX_L"})
 
+    def test_rig_of_a_two_legged_chassis_only(self):
+        abp = {"ABP": ref("/Game/R/ABP_Siren.1")}
+        with mock.patch.dict(SIREN, abp), mock.patch.object(chassis_animation, "p_rig", return_value="CR_Siren_Chassis"):
+            self.assertEqual(self.siren()["rig_id"], "CR_Siren_Chassis")
+            with mock.patch.dict(SIREN, {"FootPairs": MASTER["FootPairs"] * 2}):
+                self.assertNotIn("rig_id", self.siren())
+
     def test_map_entries_merge_by_key(self):
         half, most = {"current_foot": {"X": 0.5, "Y": 0.5}}, {"current_foot": {"X": 0.75, "Y": 0.75}}
         self.assertEqual(self.siren()["drifting"], {"ratio_threshold": 0.25, "surface_multipliers": {"PhysMat_Ice": half, "PM_Snow": most}})
