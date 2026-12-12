@@ -19,6 +19,7 @@ as the game ships it, without interpreting it:
       "literals":  [ {type, value} ],
       "work":      [ {type, value?} ],  # no value: zero, or empty
       "paths":          [ "Translation.Z", ... ],  # sub-field paths of work memory operands
+      "literal_paths":  [ ... ],                   # of literal operands
       "variable_paths": [ "Foot_L", ... ],         # and of variable operands
       "functions": [ "FRigUnit_GetTransform", ... ],
       "instructions": [ [opcode, ...] ],  # see _instruction
@@ -144,6 +145,7 @@ def rig_program(rig_id: str, path: str, exports: list) -> dict:
         "literals": _memory(vm["LiteralMemoryStorage"], vm["LiteralMemoryValues"], keep_zero=True),
         "work": _memory(vm["DefaultWorkMemoryStorage"], vm["DefaultWorkMemoryValues"], keep_zero=False),
         "paths": [p["SegmentPath"] for p in vm["DefaultWorkMemoryStorage"]["PropertyPathDescriptions"]],
+        "literal_paths": [p["SegmentPath"] for p in vm["LiteralMemoryStorage"]["PropertyPathDescriptions"]],
         "variable_paths": [p["SegmentPath"] for p in vm["ExternalPropertyPathDescriptions"]],
         "functions": [name.split("::")[0] for name in vm["FunctionNamesStorage"]],
         "instructions": [_instruction(i) for i in byte_code["Instructions"]],

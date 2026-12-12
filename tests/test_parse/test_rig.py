@@ -63,7 +63,7 @@ def exports():
         {"Type": "RigVM", "Name": "ControlRig_VM",
          "ExternalPropertyPathDescriptions": [{"SegmentPath": "Foot_L"}],
          "FunctionNamesStorage": ["FRigUnit_GetTransform::Execute"],
-         "LiteralMemoryStorage": {"PropertyDescs": [description("Key", "Struct", "RigElementKey"), description("Zero", "Double")]},
+         "LiteralMemoryStorage": {"PropertyPathDescriptions": [{"SegmentPath": "Name"}], "PropertyDescs": [description("Key", "Struct", "RigElementKey"), description("Zero", "Double")]},
          "LiteralMemoryValues": {"Key": {"Type": "ERigElementType::First", "Name": "FootY_L"}, "Zero": 0.0},
          "DefaultWorkMemoryStorage": {"PropertyPathDescriptions": [{"SegmentPath": "Translation.Z"}], "PropertyDescs": [
              description("T", "Struct", "Transform"), description("F", "Float"), description("C", "Struct", "CachedRigElement", arrays=1),
@@ -107,7 +107,7 @@ class TestRigProgram(unittest.TestCase):
         self.assertEqual(parsed["instructions"], [[68, [2, 1, 0], [0, 0]], [101, 0, [1, 0]], [80]])
         self.assertEqual(parsed["branches"], [["True", 2, 1, 0, 0]])
         self.assertEqual(parsed["entries"], {"Construction": 0, "Forwards Solve": 1})
-        self.assertEqual((parsed["paths"], parsed["variable_paths"]), (["Translation.Z"], ["Foot_L"]))
+        self.assertEqual((parsed["paths"], parsed["literal_paths"], parsed["variable_paths"]), (["Translation.Z"], ["Name"], ["Foot_L"]))
 
     def test_what_the_site_cannot_run_is_an_error(self):
         data = exports()
