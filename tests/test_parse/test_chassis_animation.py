@@ -40,7 +40,7 @@ def keys(*values):
 
 JUMP_CURVE = "/Game/TechAnim/Curve_Jump_Animation_Float.0"
 FOOT_CURVE = "/Game/Curves/Curve_Foot_Vector.0"
-JUMP = {"JumpDuration": 1.2, "PelvisJumpAddition": 350.0, "JetpackFXTurnOffTime": 1.75,
+JUMP = {"JumpDuration": 1.2, "PelvisJumpAddition": 350.0, "JetpackFXTurnOffTime": 1.75, "JumpEngineFXTimeRatio": 0.65,
         "JumpingZPelvisTrajectory": {"ExternalCurve": ref(JUMP_CURVE)}}
 
 
@@ -52,6 +52,9 @@ def drift(x):
 # master class it derives from (every two-legged chassis).
 MASTER = {
     "GroundJumpSettings": JUMP, "InAirJumpSettings": JUMP, "MaxFootSpeed": 5000.0,
+    "JetpackEngineForcesBurstTime": 0.75, "JetpackEngineForcesPower": 550.0,
+    "SpreadValueOverStepPhase": {"EditorCurveData": keys(0, 0.05)},
+    "ImpactStepEndData": {"ImpactScale": 1.5, "ImpactSpreadScale": 0.25},
     "AnimGraphNode_Root": {}, "AnimBlueprintExtension_Base": {}, "UberGraphFrame": {}, "__CustomProperty_AnimProperties_83": {},
     "WalkingPelvisMovementCounterOffsetSettings": {"PelvisSpringStiffness": {"X": 6.0, "Y": 6.0, "Z": 2.0}, "PelvisSpringMass": {"X": 1.0, "Y": 1.0, "Z": 1.0}},
     "WalkingCurrentFootAdditionalTrajectory": {"VectorCurves": keys(1, 2), "VectorCurves[1]": keys(3), "VectorCurves[2]": keys(4)},
@@ -115,9 +118,17 @@ class TestChassisAnimation(unittest.TestCase):
 
     def test_jump_settings(self):
         parsed = self.siren()
-        self.assertEqual(parsed["ground_jump"], {"duration": 1.2, "pelvis_addition": 350.0, "z_trajectory": {
+        self.assertEqual(parsed["ground_jump"], {"duration": 1.2, "pelvis_addition": 350.0, "jets_turn_off_time": 1.75,
+                                                 "jets_burst_ratio": 0.65, "z_trajectory": {
             "curve_ref": "Curve_Jump_Animation_Float.0", "EditorCurveData": keys(0, -0.45)}})
         self.assertEqual(parsed["in_air_jump"], {**parsed["ground_jump"], "pelvis_addition": 400.0})
+
+    def test_leg_stepping_settings(self):
+        parsed = self.siren()
+        self.assertEqual(parsed["jetpack_engine_forces_burst_time"], 0.75)
+        self.assertEqual(parsed["jetpack_engine_forces_power"], 550.0)
+        self.assertEqual(parsed["spread_over_step_phase"], curve(0, 0.05))
+        self.assertEqual(parsed["step_end_impact"], {"scale": 1.5, "spread_scale": 0.25})
 
     def test_vector_curves_merge_per_axis(self):
         self.assertEqual(self.siren()["walking_current_foot_trajectory"], {"x": curve(1, 2), "y": curve(3), "z": curve(7, 8)})

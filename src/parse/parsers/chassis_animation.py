@@ -108,13 +108,13 @@ class ChassisAnimation(ParseObject):
             "LandingVelocityMultiplier": "value",
 
             "ABP": (p_rig, "rig_id") if _is_two_legged(props) else None, #its Control Rig, written to Rigs/<rig_id>.json
-            "SpreadValueOverStepPhase": None, #weapon spread
+            "SpreadValueOverStepPhase": (p_float_curve, "spread_over_step_phase"), #the rigs' WalkingSpread
             "StepEndCameraShake": None, #not simulated yet
             "ImpactDamageData": None, #reaction to damage taken
             "ImpactRecoilData": None, #reaction to firing
             "ImpactAbilityRecoilData": None, #reaction to firing an ability
-            "JetpackEngineForcesBurstTime": None, #vfx
-            "JetpackEngineForcesPower": None, #vfx
+            "JetpackEngineForcesBurstTime": ("value", "jetpack_engine_forces_burst_time"), #s, the jets shake the hanging feet
+            "JetpackEngineForcesPower": "value",
             "bUseAnimBudget": None, #performance
             "NonRenderedUpdateRate": None, #performance
             "QualityLevelToNonRenderedTickDistanceTreshold": None, #performance
@@ -205,8 +205,8 @@ def _p_jump_settings(data: dict):
         "JumpingZPelvisTrajectory": (p_float_curve, "z_trajectory"), #over 0 to 1 of the duration
         "JumpingXPelvisTrajectory": (p_float_curve, "x_trajectory"), #same, along the velocity
         "JumpFootsLiftOffRatio": ("value", "feet_lift_off_ratio"),
-        "JumpEngineFXTimeRatio": None, #vfx
-        "JetpackFXTurnOffTime": None, #vfx
+        "JumpEngineFXTimeRatio": ("value", "jets_burst_ratio"), #of the duration: the jets' burst
+        "JetpackFXTurnOffTime": ("value", "jets_turn_off_time"), #s: the jump's end for the legs
         "JetpackEngineForcesPower": None, #vfx
     }, data, "JumpSettings")
 
@@ -216,7 +216,7 @@ def _p_impact(data: dict):
         "ImpactPowerCurve": (p_float_curve, "power_curve"),
         "ImpactMultiplierOnSpeedRatio": (p_float_curve, "multiplier_by_speed_ratio"),
         "ImpactScale": ("value", "scale"),
-        "ImpactSpreadScale": None, #weapon spread
+        "ImpactSpreadScale": ("value", "spread_scale"), #the rigs' Spread
     }, data, "ImpactData")
 
 
