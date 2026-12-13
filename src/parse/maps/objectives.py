@@ -5,13 +5,18 @@ spawners, ...) in a sublevel of its own that the game streams in on demand,
 named ``<Map>_<Mode>``. Everything in those sublevels is reported; a small
 table gives the well-known classes a stable ``type`` so a consumer does not
 have to match Blueprint class names.
+
+The persistent level's recognised objects are reported too, apart: a map
+without game modes keeps its spawn points there (the Firing Range's four
+player starts, the Tutorial's checkpoints). On battle maps it holds only the
+spectator start and, on some, an editor ``PlayerStart`` the game never uses.
 """
 import math
 from typing import Dict, List, Optional
 
 import numpy as np
 
-from .scene import DYNAMIC_KIND, Scene, forward, object_name
+from .scene import DYNAMIC_KIND, PERSISTENT_KIND, Scene, forward, object_name
 
 # Matched in order against each name in the actor's class chain (Blueprint class
 # first, then its native ancestors); the first hit wins.
@@ -22,6 +27,8 @@ TYPE_BY_CLASS = [
     ("SBeaconActor", "beacon"),
     ("SDrillActor", "drill"),
     ("PowerUpSpawner", "powerup_spawner"),
+    # Where a spectator's camera starts; not an AActor of the PlayerStart family.
+    ("SpectatorPlayerStart", "spectator_start"),
     ("PlayerStart", "spawn"),
     ("SSpawner", "spawner"),
 ]
@@ -128,13 +135,31 @@ def _point(scene: Scene, actor: dict, level_actor_names: set) -> dict:
     return point
 
 
+def _counts(points: List[dict]) -> Dict[str, int]:
+    counts: Dict[str, int] = {}
+    for point in points:
+        counts[point["type"]] = counts.get(point["type"], 0) + 1
+    return counts
+
+
 def extract(scene: Scene) -> dict:
-    """Gameplay objects of every dynamically loaded sublevel, keyed by sublevel name."""
+    """Gameplay objects of every dynamically loaded sublevel, keyed by sublevel name
+    (``modes``), and the recognised ones of the persistent level (``persistent``)."""
     # References only make sense within one level, so actor names are grouped by it.
     actors_by_level: Dict[int, List[dict]] = {}
+    persistent: List[dict] = []
+    persistent_names = set()
     for actor in scene.actors():
-        if scene.streaming_root(actor["level"])["kind"] == DYNAMIC_KIND and actor["class"] not in IGNORED_CLASSES:
+        if actor["class"] in IGNORED_CLASSES:
+            continue
+        kind = scene.streaming_root(actor["level"])["kind"]
+        if kind == DYNAMIC_KIND:
             actors_by_level.setdefault(actor["level"], []).append(actor)
+        elif kind == PERSISTENT_KIND:
+            persistent_names.add(actor["name"])
+            # Only the recognised ones: the persistent level holds most of a map's actors.
+            if classify(actor.get("class_chain") or [actor["class"]]) != "other":
+                persistent.append(actor)
 
     by_level: Dict[str, List[dict]] = {}
     for level_index, actors in actors_by_level.items():
@@ -148,11 +173,10 @@ def extract(scene: Scene) -> dict:
         # Sublevels with nothing recognizable are lighting, audio, camera or debug levels.
         if all(point["type"] == "other" for point in points):
             continue
-        counts: Dict[str, int] = {}
-        for point in points:
-            counts[point["type"]] = counts.get(point["type"], 0) + 1
         mode = level_name[len(prefix):] if level_name.startswith(prefix) else level_name
-        modes[mode] = {"level": level_name, "counts": counts, "points": points}
+        modes[mode] = {"level": level_name, "counts": _counts(points), "points": points}
+
+    persistent_points = [_point(scene, actor, persistent_names) for actor in persistent]
 
     settings = _world_settings(scene)
     return {
@@ -161,6 +185,7 @@ def extract(scene: Scene) -> dict:
         "display_name": ((settings.get("LocalizedName") or {}).get("SourceString")),
         "units": "centimeters, Unreal axes (left-handed, +Z up, yaw 0 faces +X)",
         "modes": modes,
+        "persistent": {"level": scene.levels[0]["name"], "counts": _counts(persistent_points), "points": persistent_points},
     }
 
 

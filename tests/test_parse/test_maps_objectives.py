@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from maps_fixtures import IDENTITY, write_scene  # noqa: E402
+from maps_fixtures import IDENTITY, moved, write_scene  # noqa: E402
 from maps import objectives, scene  # noqa: E402
 
 
@@ -21,6 +21,9 @@ class TestClassify(unittest.TestCase):
 
     def test_classify_prefers_the_most_derived_class(self):
         self.assertEqual(objectives.classify(["BP_PowerUpSpawner_C", "SSpawner", "Actor"]), "powerup_spawner")
+
+    def test_classify_spectator_start_is_not_a_spawn(self):
+        self.assertEqual(objectives.classify(["SSpectatorPlayerStart", "Actor", "Object"]), "spectator_start")
 
     def test_classify_unknown(self):
         self.assertEqual(objectives.classify(["StaticMeshActor", "Actor"]), "other")
@@ -64,6 +67,10 @@ class TestExtract(unittest.TestCase):
             probe,
             {"id": 4, "level": 2, "name": "Sun", "class": "DirectionalLight", "class_chain": ["DirectionalLight", "Actor"],
              "world": IDENTITY, "components": []},
+            {"id": 5, "level": 0, "name": "Spectator", "class": "SSpectatorPlayerStart",
+             "class_chain": ["SSpectatorPlayerStart", "Actor", "Object"], "world": moved(0, 0, 9000), "components": []},
+            {"id": 6, "level": 0, "name": "Rock", "class": "StaticMeshActor", "class_chain": ["StaticMeshActor", "Actor"],
+             "world": IDENTITY, "components": []},
         ]
         templates = {
             "Start": {"TeamId": {"TeamId": 0}, "UberGraphFrame": {}},
@@ -84,6 +91,11 @@ class TestExtract(unittest.TestCase):
         self.assertEqual(list(self.extracted["modes"]), ["Spearhead"])
         self.assertEqual(self.extracted["modes"]["Spearhead"]["level"], "Arena_Spearhead")
         self.assertEqual(self.extracted["modes"]["Spearhead"]["counts"], {"spawn": 1, "warp_probe": 1})
+
+    def test_extract_reports_the_persistent_levels_recognised_objects_apart(self):
+        persistent = self.extracted["persistent"]
+        self.assertEqual((persistent["level"], persistent["counts"]), ("Arena", {"spectator_start": 1}))
+        self.assertEqual([point["name"] for point in persistent["points"]], ["Spectator"])
 
     def test_extract_reads_display_name_from_world_settings(self):
         self.assertEqual(self.extracted["display_name"], "The Arena")

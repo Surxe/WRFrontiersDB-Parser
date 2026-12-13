@@ -7,7 +7,8 @@ from parsers.object import ParseObject
 from parsers.ability import Ability, p_movement_component, p_collision_component, p_actor_class, p_this_distance_setting
 from parsers.movement_type import MovementType
 from parsers.armor_zone import ArmorZone
-from utils import ParseTarget, asset_to_data, parse_colon_colon, parse_curve, merge_dicts, process_key_to_parser_function, asset_to_asset_path
+from parsers.chassis_animation import p_chassis_animation
+from utils import ParseTarget, asset_to_data, parse_colon_colon, parse_curve, parse_curve_asset, merge_dicts, process_key_to_parser_function, asset_to_asset_path
 from loguru import logger
 
 class CharacterModule(ParseObject):
@@ -19,7 +20,8 @@ class CharacterModule(ParseObject):
         props = cdo_data["Properties"]
 
         key_to_parser_function = {
-            "RootComponent": None,
+            # Only a chassis has a movement type, and only its mesh's animation class walks the robot
+            "RootComponent": (p_chassis_animation, "chassis_animation_ref") if "MovementType" in props else None,
             "ModuleScaler": (self._p_module_scalar, "module_scaler"),
             "ModuleLevel": "value", #no clue what this means, its an integer like 17
             "ModuleDataAsset": None, # references index 0 which ofc references this spot, so ignoring it
@@ -36,7 +38,7 @@ class CharacterModule(ParseObject):
             "DefaultMobility": None,
             "EngineOverloadSoundParams": None,
             "LegSocketNames": None,
-            "CameraParameters": None,
+            "CameraParameters": (p_camera_parameters, "camera_parameters"), # torso: the 3P spring-arm rig, for the movement simulator's camera and aim
             "TowerRotationChannel": None,
             "DeathSoundEvent": None,
             "TowerRotationStartSound": None,
@@ -96,11 +98,11 @@ class CharacterModule(ParseObject):
         
         # Store data that wasn't parsed separately into defaultable_data
         other_data = dict()
-        keys_to_store_as_attrs = ['module_scaler', 'fire_modes', 'abilities_refs', 'movement_type_ref', 'meshes', 'adapters']
+        keys_to_store_as_attrs = ['module_scaler', 'fire_modes', 'abilities_refs', 'movement_type_ref', 'meshes', 'adapters', 'camera_parameters', 'chassis_animation_ref']
         for key, value in parsed_data.items():
             if key not in keys_to_store_as_attrs:
                 other_data[key] = value
-            else:
+            elif value is not None:
                 setattr(self, key, value)
 
         # Only store in obj if not empty
@@ -108,10 +110,22 @@ class CharacterModule(ParseObject):
             self.misc = other_data
 
     def _p_module_scalar(self, data):
+        """The module's ModuleScaler, merged over its archetype chain.
+
+        A Blueprint's ModuleScaler stores only what it changes; its Template (e.g.
+        BP_Module_Chassis_Base's ModuleScaler, DefaultFuelCapacity 16) holds the rest.
+        """
         module_scalar_data = asset_to_data(data)
+        template_scalers = self._p_module_scalar(module_scalar_data["Template"]) if "Template" in module_scalar_data else None
         if "Properties" not in module_scalar_data:
-            return
-        
+            return template_scalers
+        own_scalers = self._p_own_module_scalar(module_scalar_data)
+        if template_scalers is None:
+            return own_scalers  # as parsed; merge_dicts would also drop its empty structs
+        return merge_dicts(template_scalers, own_scalers) or None
+
+    def _p_own_module_scalar(self, module_scalar_data):
+        """The ModuleScaler's own properties, without its archetype."""
         props = module_scalar_data["Properties"]
         # contains default damage related data that is overlayed by the FireMode and a few other smaller properties
 
@@ -499,3 +513,57 @@ def p_distance_settings(data):
 
 def p_movement_type(data):
     return MovementType.create_from_asset(data).to_ref()
+
+def p_camera_parameters(data):
+    """A torso's CameraParameters: the third-person spring-arm rig for the shoulder
+    (Camera3PSide) and centre (Camera3PCentral) cameras, and the first-person offset some
+    torsos set.
+
+    Each rig keeps its offsets (cm, in the view's frame), the arm length and the two pitch
+    curves (pitch in degrees -> cm added to the arm length / the socket's Z). The curves
+    are external CurveFloat assets shared by every torso; they are inlined here as
+    {"curve_ref": <id>, "EditorCurveData": <FloatCurve>}, the shape of inline curves.
+    """
+    key_to_parser_function = {
+        "Camera3PSide": (p_camera_3p, "side"),
+        "Camera3PCentral": (p_camera_3p, "central"),
+        "Camera1PLocationOffset": (p_xyz, "first_person_location_offset"),
+    }
+    return process_key_to_parser_function(key_to_parser_function, data, log_descriptor="CameraParameters", set_attrs=False)
+
+
+def p_camera_3p(data):
+    key_to_parser_function = {
+        "bOverrideSocketOffset": (p_flag, "override_socket_offset"),
+        "Camera3PSocketOffset": (p_xyz, "socket_offset"),
+        "bOverrideTargetOffset": (p_flag, "override_target_offset"),
+        "Camera3PTargetOffset": (p_xyz, "target_offset"),
+        "Camera3PTargetArmLength": (p_float, "target_arm_length"),
+        "Camera3PArmLengthPitchModifier": (p_runtime_float_curve, "arm_length_pitch_modifier"),
+        "Camera3PArmSocketOffsetZPitchModifier": (p_runtime_float_curve, "arm_socket_offset_z_pitch_modifier"),
+    }
+    return process_key_to_parser_function(key_to_parser_function, data, log_descriptor="CameraParameters.Camera3P", set_attrs=False)
+
+
+def p_flag(data):
+    return bool(data)
+
+
+def p_float(data):
+    return float(data)
+
+
+def p_xyz(data):
+    return {axis: float(data[axis]) for axis in ("X", "Y", "Z")}
+
+
+def p_runtime_float_curve(data):
+    """An FRuntimeFloatCurve: the ExternalCurve asset's FloatCurve when set, else the
+    inline EditorCurveData. Raises when neither is there: a rig without its curve would
+    publish a wrong camera."""
+    external = data.get("ExternalCurve")
+    if external:
+        return parse_curve_asset(external)
+    if "EditorCurveData" in data:
+        return {"EditorCurveData": data["EditorCurveData"]}
+    raise ValueError(f"Runtime float curve with neither ExternalCurve nor EditorCurveData: {data}")

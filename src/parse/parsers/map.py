@@ -9,13 +9,21 @@ The map list is the game's own: the maps the matchmaking queues list
 (``DA_QueueCommonData.MapsLocalization``, keyed by the map's folder), the maps
 ST_MapNames names that no queue lists (the tutorial), and the firing range,
 which has no name. Each is cooked from MAPS_EXPORT_DIR (``maps/cook.py``) into
-``Maps/`` in the output; ``Objects/Map.json`` lists them with their game modes and
-file names (relative to the output root, as the Site loads them).
+``Maps/`` in the output; ``Objects/Map.json`` lists them with their game modes,
+file names (relative to the output root, as the Site loads them; ``collision`` is what a
+robot collides with, ``maps/collision.py``) and world physics (``physics``: gravity,
+terminal velocity, kill height; ``maps/physics.py``).
 
 A game mode's map content is the sublevels its Blueprint loads visibly
 (``BP_GameMode_*`` ``SubLevels``: ``_Spearhead`` and ``_Crusher``, not the hidden
-``_PostCombat``); the first is the mode's own and names it.
+``_PostCombat``); the first is the mode's own and names it. A map no game mode
+plays on (the Firing Range, the Tutorial) has one mode named after the map, whose
+pins are its persistent level's (``maps/cook.py``); it has no name of its own.
+
+Spawn pins with a spawn-screen name (the Firing Range's) carry it as ``label``,
+localized here, and ``label_source``, the game's source text.
 """
+import json
 
 import glob
 from pathlib import Path
@@ -28,6 +36,7 @@ from parsers.object import ParseObject
 from parsers.localization_table import parse_localization
 from parsers.game_mode import GameMode
 from maps.cook import cook_map, pins_file_name
+from maps.physics import physics_settings, parse_map_physics
 from maps.gltfpack import GLTFPACK_DIR, ensure_gltfpack
 
 QUEUE_COMMON_DATA_FILE = r"WRFrontiers\Content\Sparrow\UI\Meta\QueueModes\DataAssets\DA_QueueCommonData.json"
@@ -152,6 +161,21 @@ def mode_info(export_dir: str, mode: str, queue_modes: Dict[str, dict]) -> dict:
     return info
 
 
+def localize_pin_labels(pins: dict) -> bool:
+    """Localize the spawn labels of a cooked pins document in place (the cook keeps the
+    export's ``{TableId, Key, SourceString}``); whether there were any."""
+    found = False
+    for mode in pins["modes"].values():
+        for pin in mode["pins"]:
+            label = pin.get("label")
+            if not label or "TableId" not in label:
+                continue
+            pin["label"] = parse_localization({"TableId": label["TableId"], "Key": label["Key"]})
+            pin["label_source"] = label["SourceString"]
+            found = True
+    return found
+
+
 def parse_maps(to_file=False):
     """Cook every released map from MAPS_EXPORT_DIR and list them as Map objects."""
     export_dir = str(OPTIONS.export_dir)
@@ -169,6 +193,8 @@ def parse_maps(to_file=False):
                 + "; ".join(f"{mode} ({', '.join(suffixes)})" for mode, suffixes in mode_sublevels.items()))
 
     gltfpack_cmd = ensure_gltfpack()
+    physics = physics_settings(maps_export_dir)
+    logger.info(f"Maps: physics settings {physics}")
     modes_by_id = {}
     for map_id, entry in entries.items():
         if not (maps_export_dir / "maps" / map_id / "scene.json").is_file():
@@ -176,19 +202,28 @@ def parse_maps(to_file=False):
             continue
         logger.debug(f"Parsing {Map.__name__} {map_id}")
         game_map = Map(map_id, entry)
+        game_map.physics = parse_map_physics(maps_export_dir, map_id, physics)
         pins = cook_map(maps_export_dir, map_id, mode_sublevels, out_dir, gltfpack_cmd, MAP_COOK_CACHE_DIR)
+        if localize_pin_labels(pins):
+            (out_dir / pins_file_name(map_id)).write_text(json.dumps(pins, separators=(",", ":")), encoding="utf-8")
 
         game_map.files = {
             "base": f"{MAPS_OUTPUT_DIR}/{pins['files']['base']}",
             "pins": f"{MAPS_OUTPUT_DIR}/{pins_file_name(map_id)}",
         }
+        if pins["files"].get("collision"):
+            game_map.files["collision"] = f"{MAPS_OUTPUT_DIR}/{pins['files']['collision']}"
         if pins["files"]["foliage"]:
             game_map.files["foliage"] = f"{MAPS_OUTPUT_DIR}/{pins['files']['foliage']}"
         game_map.modes = []
         for mode, cooked in pins["modes"].items():
-            if mode not in modes_by_id:
-                modes_by_id[mode] = mode_info(export_dir, mode, queue_modes)
-            mode_entry = dict(modes_by_id[mode])
+            if mode == map_id:
+                # The map's own mode: no game mode, so no name or GameMode.
+                mode_entry = {"id": mode}
+            else:
+                if mode not in modes_by_id:
+                    modes_by_id[mode] = mode_info(export_dir, mode, queue_modes)
+                mode_entry = dict(modes_by_id[mode])
             if cooked["file"]:
                 mode_entry["file"] = f"{MAPS_OUTPUT_DIR}/{cooked['file']}"
             game_map.modes.append(mode_entry)

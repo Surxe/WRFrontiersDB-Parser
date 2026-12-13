@@ -8,7 +8,13 @@ under ``Maps/`` in the parser's output:
 | ``<Map>.glb`` | The map as every match has it: the always-loaded levels, drawn instances only (no hidden ones, boundary wall, ceiling or brushes), cut to the instances touching the playable box, without foliage |
 | ``<Map>.foliage.glb`` | The foliage: no-collision instances of meshes under ``/Environment/Foliage/`` (trees, bushes, grass), simplified hard. Tens of millions of triangles on the jungle maps, so the Site toggles it |
 | ``<Map>.<Mode>.glb`` | Geometry a game mode adds: the drawn instances in the sublevels it loads visibly (Mont's ``_Crusher``). Only written when not empty |
+| ``<Map>.collision.bin`` | What a robot collides with: every part the game can load (base, game-mode sublevels, lighting variants), as primitives, convex hulls, triangle meshes and the landscape collision heightfields (``collision.py``) |
 | ``<Map>.json`` | Per mode, the pins (spawns, beacons, probes, power-ups, ...) slimmed from ``objectives.extract``, plus the file list and the input hash |
+
+A map that no game mode has a sublevel on (the Firing Range, the Tutorial) gets one mode
+named after the map itself, with no sublevels of its own: its pins are the persistent
+level's. Battle maps never get it, so the stray starts of their persistent levels (the
+spectator's, an editor ``PlayerStart``) stay out.
 
 The GLBs hold render geometry (LOD0) with normals, untextured: each unique mesh once and
 one node per instance, which gltfpack turns into ``EXT_mesh_gpu_instancing`` and meshopt
@@ -34,12 +40,14 @@ import numpy as np
 from loguru import logger
 
 from . import bake as baking
+from . import collision as collisions
+from .collision_profiles import CONFIG_FILES, CollisionProfiles
 from .gltfpack import GLTFPACK_VERSION, run_gltfpack
 from .objectives import extract
 from .scene import Scene
 
 # Bump on any change to what the cook writes, so cached maps are cooked again.
-COOK_VERSION = 1
+COOK_VERSION = 3
 PACK_OPTIONS = ["-cc", "-mi", "-vpf"]
 FOLIAGE_PATH = "/Environment/Foliage/"
 # Foliage meshes are up to 2,500 triangles at LOD0 and placed tens of thousands of times
@@ -291,6 +299,11 @@ def slim_point(point: dict) -> dict:
         pin["team"] = team
     pin["position"] = [round(float(value), 1) for value in point["position"]]
     pin["yaw"] = round(float(point["yaw_degrees"]), 1)
+    label = point["props"].get("SpawnScreenLabel")
+    if point["type"] == "spawn" and isinstance(label, dict) and label.get("Key") and label.get("SourceString"):
+        # The spawn screen's name for it (the Firing Range's), as the export has it;
+        # parsers/map.py localizes it.
+        pin["label"] = {key: label[key] for key in ("TableId", "Key", "SourceString") if key in label}
     order = point["props"].get("Order", point["props"].get("DisplayOrder"))
     if point["type"] in ("warp_probe", "beacon") and isinstance(order, int):
         pin["order"] = order
@@ -302,14 +315,22 @@ def slim_point(point: dict) -> dict:
     return pin
 
 
-def mode_pins(objectives: dict, levels: Iterable[str]) -> List[dict]:
-    """Pins of the objects in the given sublevels (a mode's own and the shared ones it loads)."""
+def _pins(points: Iterable[dict]) -> List[dict]:
+    return [slim_point(point) for point in points if point["type"] in PIN_TYPES]
+
+
+def mode_pins(objectives: dict, levels: List[str]) -> List[dict]:
+    """Pins of the objects in the given sublevels (a mode's own and the shared ones it loads);
+    for a mode without sublevels (a map's own mode, see the module docstring) the
+    persistent level's."""
+    if not levels:
+        return _pins(objectives["persistent"]["points"])
     by_level = {entry["level"].lower(): entry for entry in objectives["modes"].values()}
     pins = []
     for level in levels:
         entry = by_level.get(level.lower())
         if entry:
-            pins += [slim_point(point) for point in entry["points"] if point["type"] in PIN_TYPES]
+            pins += _pins(entry["points"])
     return pins
 
 
@@ -334,6 +355,8 @@ def input_hash(scene: Scene, settings: dict) -> str:
         for key in ("model", "info"):
             if mesh.get(key):
                 files.add(scene.file(mesh[key]))
+    # The collision profiles come from the game's config.
+    files.update(scene.export_dir / "config" / name for name in CONFIG_FILES)
     for file in sorted(files):
         digest.update(str(file.relative_to(scene.export_dir)).encode())
         if file.is_file():
@@ -347,7 +370,7 @@ def pins_file_name(map_name: str) -> str:
 
 def cooked_files(pins: dict) -> List[str]:
     """Every file a cook wrote, the pins file included."""
-    files = [pins_file_name(pins["map"]), pins["files"]["base"], pins["files"]["foliage"]]
+    files = [pins_file_name(pins["map"]), pins["files"]["base"], pins["files"]["foliage"], pins["files"].get("collision")]
     files += [mode["file"] for mode in pins["modes"].values()]
     return [file for file in files if file]
 
@@ -384,15 +407,22 @@ def cook_map(export_dir: Path, map_name: str, mode_sublevels: Dict[str, List[str
 
     ``mode_sublevels`` maps each game mode to the sublevel suffixes it loads visibly, its
     own first (``{"Spearhead": ["Spearhead", "Crusher"]}``); modes the map has no sublevel
-    for are skipped.
+    for are skipped. A map left without modes gets its own (``{map_name: []}``) when its
+    persistent level has pins.
     """
     started = time.time()
     scene = Scene(export_dir, map_name)
     modes = {mode: map_levels(map_name, suffixes, scene.levels) for mode, suffixes in mode_sublevels.items()}
     modes = {mode: levels for mode, levels in modes.items() if levels and levels[0].lower() == f"{map_name}_{mode}".lower()}
+    objectives = None
+    if not modes:
+        objectives = extract(scene)
+        if mode_pins(objectives, []):
+            modes = {map_name: []}
     settings = {
         "cook_version": COOK_VERSION, "gltfpack": GLTFPACK_VERSION, "pack_options": PACK_OPTIONS,
         "foliage_pack_options": FOLIAGE_PACK_OPTIONS, "margin": MARGIN, "landscape_stride": LANDSCAPE_STRIDE,
+        "collision_format": collisions.FORMAT_VERSION,
         "modes": modes,
     }
     digest = input_hash(scene, settings)
@@ -437,7 +467,17 @@ def cook_map(export_dir: Path, map_name: str, mode_sublevels: Dict[str, List[str
             if counts:
                 logger.info(f"Map {map_name}: {mode} geometry ({', '.join(levels)}): {_describe(counts)}")
 
-    objectives = extract(scene)
+    profiles = CollisionProfiles.from_config(export_dir / "config")
+    map_collision = collisions.build(scene, profiles, modes)
+    files["collision"] = f"{map_name}.collision.bin"
+    collision_file = out_dir / files["collision"]
+    collision_file.write_bytes(collisions.encode(map_collision))
+    logger.info(f"Map {map_name}: collision: {map_collision.collider_count():,} colliders "
+                f"({', '.join(f'{key} {value:,}' for key, value in map_collision.counts().items() if value)}), "
+                f"{collision_file.stat().st_size / 1e6:.1f} MB; dropped sublevels: {', '.join(map_collision.dropped_sublevels) or 'none'}")
+
+    if objectives is None:
+        objectives = extract(scene)
     pins = {
         "version": COOK_VERSION,
         "input_hash": digest,
